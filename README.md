@@ -11,6 +11,8 @@ account to create.
 Claude / Codex ──stdio──> flow-mcp ──Chrome DevTools Protocol──> Chrome (its own profile) ──> Flow
 ```
 
+Based on [GTAI-1/flow-mcp](https://github.com/GTAI-1/flow-mcp); this fork adds opening and switching Flow projects by name, one-command installers and a Claude Code plugin.
+
 **MCP** = Model Context Protocol, the standard that lets Claude use outside tools.
 New here? [GETTING-STARTED.md](GETTING-STARTED.md) takes you from nothing to your first video, step by step, and
 [OVERVIEW.md](OVERVIEW.md) explains what it does in plain English, with no code names.
@@ -36,8 +38,38 @@ headless or asleep mid-run.
 
 ## Install
 
+**One command** (installs, builds and connects it to Claude Code and Claude Desktop; run it again to update):
+
+Mac or Linux, in Terminal:
+
 ```bash
-git clone https://github.com/GTAI-1/flow-mcp.git
+curl -fsSL https://raw.githubusercontent.com/Nazar-pikyli/flow-mcp/main/install.sh | bash
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Nazar-pikyli/flow-mcp/main/install.ps1 | iex
+```
+
+It puts the code in `~/flow-mcp` (Windows: `%USERPROFILE%\flow-mcp`), keeps every other server in your Claude
+Desktop config (a `.bak` copy is saved first) and never touches your Google sign-in. Then sign in once with
+`npm run login` (below) and restart Claude.
+
+**Or as a Claude Code plugin** (Claude Code only; updates through `/plugin`):
+
+```
+/plugin marketplace add Nazar-pikyli/flow-mcp
+/plugin install flow-mcp@flow-mcp
+```
+
+The first start installs and builds it. You still sign in once: `npm run login` in a flow-mcp folder, or run the
+installer above.
+
+**By hand:**
+
+```bash
+git clone https://github.com/Nazar-pikyli/flow-mcp.git
 cd flow-mcp
 npm install
 npm run build
@@ -192,6 +224,7 @@ agree on what is running. That API listens on 127.0.0.1 only and needs a per-run
 | `flow_status` | Session state (signed in, project open, plan, credits left), queue, pacing, prompt playbook |
 | `flow_generate` | Queue scenes: prompt, image or video, model, aspect, duration, resolution, variants, first/last frame, reference images, `max_credits` cap |
 | `flow_wait` | Wait for jobs, or for the task id of a slow call; returns file paths and results. Answers within about 40 s, so call again until `finished` is true |
+| `flow_project` | List Flow projects and see which is open, open one by title or id, or create one with a title. `flow_generate` and `flow_agent_images` also take `flow_project`: the project is opened, or made, before the first scene runs, so each film keeps its own project with no clicking |
 | `flow_cancel` | Cancel a job that has not started |
 | `flow_retry` | Re-queue failed jobs with the same settings and file names (a failed tile is first retried inside Flow with its own free Retry button: `retries`, default 1) |
 | `flow_assets` | List images and videos already in the Flow project (usable as `asset:<title>`) |
@@ -260,8 +293,14 @@ key → Save key**. It's checked with Google before it's saved, and stored only 
 
 ## Updating
 
-Tell your assistant: *"Update Flow MCP: in my flow-mcp folder, run git pull, then npm install, then npm run
-build."* Then fully quit and reopen your assistant app so it loads the new version.
+Run the one-command installer again (it updates in place), or tell your assistant: *"Update Flow MCP: in my
+flow-mcp folder, run git pull, then npm install, then npm run build."* Then fully quit and reopen your assistant
+app so it loads the new version. Plugin installs update with `/plugin`.
+
+## Sharing it with someone else
+
+Send them the install line above. Each person signs in to their own Google account with `npm run login`, on their
+own computer. Never copy `~/.flow-mcp` to anyone: it holds your Google session.
 
 ---
 

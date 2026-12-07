@@ -10,6 +10,7 @@ export interface SceneParams {
   resolution?: "360p" | "720p";
   model?: string;
   aspect_ratio?: string;
+  flow_project?: string;
   variants?: number;
   first_frame?: string;
   first_frame_at?: number;

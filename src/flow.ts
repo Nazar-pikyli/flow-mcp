@@ -2514,3 +2514,83 @@ export async function createProject(title?: string): Promise<{ id: string; url: 
   const shown = (await name.inputValue().catch(() => "")) || title || "";
   return { id, url: `https://flow.google.com/project/${id}`, title: shown };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// OPENING AND SWITCHING PROJECTS (mapped 2026-12-07). Flow's home page lists every project as a `flow-project-card`: a
+// link "Open project" to /project/<uuid> and the title in `.project-title-text` (a project never renamed shows its
+// date, e.g. "Nov 26 - 21:01"). Inside a project the header shows the title as heading 1. createProject (above) makes
+// a new one; these find an existing one by title, so a film can go back to its own project without anyone clicking.
+
+export interface FlowProject {
+  name: string;
+  id: string;
+  open?: boolean;
+}
+
+const PROJECT_ID = /\/project\/([0-9a-f-]{36})/;
+const currentProjectId = (page: Page): string | undefined => page.url().match(PROJECT_ID)?.[1];
+const sameName = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+
+async function projectTitle(page: Page): Promise<string | undefined> {
+  const box = page.getByRole("textbox", { name: "Editable text" }).first();
+  const typed = await box.inputValue({ timeout: 2000 }).catch(() => "");
+  if (typed.trim()) return typed.trim();
+  return page.getByRole("navigation").getByRole("heading", { level: 1 }).first().innerText({ timeout: 3000 }).then((t) => t.trim(), () => undefined);
+}
+
+async function openProjectPage(page: Page, id: string): Promise<void> {
+  await page.goto(inEnglish(`https://flow.google.com/project/${id}`), { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Start generation" }).or(page.locator("flow-change-log-modal")).first().waitFor({ state: "visible", timeout: 30_000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await closeWhatsNew(page).catch(() => false);
+}
+
+export async function listProjects(returnToOpen = true): Promise<{ current?: FlowProject; projects: FlowProject[] }> {
+  const page = await getFlowPage();
+  const openId = currentProjectId(page);
+  const current = openId ? { id: openId, name: (await projectTitle(page)) ?? "", open: true } : undefined;
+  await dismissOverlays(page);
+  await page.goto(inEnglish("https://flow.google.com/"), { waitUntil: "domcontentloaded" });
+  await page.locator("flow-project-card").first().waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  // The list loads more cards as it scrolls, so it is read in passes until nothing new appears.
+  const seen = new Map<string, FlowProject>();
+  for (let pass = 0; pass < 30; pass++) {
+    const cards = await page.locator("flow-project-card").evaluateAll((els) =>
+      els.map((el) => ({
+        name: (el.querySelector(".project-title-text")?.textContent ?? "").trim(),
+        id: el.querySelector("a[href*='/project/']")?.getAttribute("href")?.match(/[0-9a-f-]{36}/)?.[0] ?? "",
+      })),
+    );
+    const before = seen.size;
+    for (const c of cards) if (c.id && !seen.has(c.id)) seen.set(c.id, { ...c, open: c.id === openId || undefined });
+    if (seen.size === before && pass > 0) break;
+    await page.mouse.wheel(0, 2500);
+    await page.waitForTimeout(700);
+  }
+  if (openId && returnToOpen) await openProjectPage(page, openId);
+  return { current, projects: [...seen.values()] };
+}
+
+// Opens a project by its title (case and spacing ignored) or uuid; with `create`, a title no project has yet becomes a
+// new project. Two projects with the same title are refused rather than guessed between.
+export async function openProject(nameOrId: string, create = false): Promise<FlowProject & { created?: boolean }> {
+  const page = await getFlowPage();
+  const wanted = nameOrId.trim();
+  const byId = /^[0-9a-f-]{36}$/i.test(wanted);
+  const openId = currentProjectId(page);
+  if (openId && (byId ? openId === wanted : sameName((await projectTitle(page)) ?? "", wanted))) {
+    await closeWhatsNew(page).catch(() => false);
+    return { id: openId, name: (await projectTitle(page)) ?? wanted, open: true };
+  }
+  const { projects } = await listProjects(false);
+  const hits = projects.filter((p) => (byId ? p.id === wanted : sameName(p.name, wanted)));
+  if (hits.length > 1) throw new Error(`${hits.length} Flow projects are called "${wanted}". Open one by its id: ${hits.map((p) => p.id).join(", ")}`);
+  if (!hits.length) {
+    if (!create || byId) throw new Error(`No Flow project called "${wanted}". Pass create: true to make it, or list them with flow_project.`);
+    const made = await createProject(wanted);
+    return { id: made.id, name: made.title, open: true, created: true };
+  }
+  await openProjectPage(page, hits[0].id);
+  return { ...hits[0], open: true };
+}

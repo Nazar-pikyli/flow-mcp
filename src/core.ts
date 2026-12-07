@@ -8,7 +8,7 @@ import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithK
 import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
 import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
 import { presenter } from "./presenter.js";
-import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration } from "./flow.js";
+import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, createCharacter, createProject, listProjects, openProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration } from "./flow.js";
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
@@ -123,6 +123,12 @@ export const shapes = {
   status: { detailed: z.boolean().default(true).describe("false skips the plan/credits readout, which briefly opens Flow's account panel.") },
   generate: {
     project: z.string().min(1).describe("Folder name for the downloaded clips, e.g. 'HotelPromo'."),
+    flow_project: z
+      .string()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe("Flow project to generate in, by title or id. Opened before the first scene runs, and created when no project has that title, so each film keeps its own project. Leave it out to use whichever project is open."),
     scenes: z.array(sceneSchema).min(1).max(100),
   },
   wait: {
@@ -291,6 +297,7 @@ export const shapes = {
   caption_setup: {},
   agent: {
     project: z.string().min(1).describe("Folder name for the downloaded images."),
+    flow_project: z.string().min(1).max(80).optional().describe("Flow project to work in, by title or id; created when missing. Default: the open one."),
     scenes: z.array(z.string().min(1)).min(1).max(50).describe("One image description per scene, in order."),
     aspect_ratio: z.enum(IMAGE_ASPECTS).default("16:9").describe("Any of Flow's 14 image shapes: 21:9, 16:9, 4:3, 3:2, 5:4, 4:1, 8:1, 9:16, 3:4, 2:3, 4:5, 1:4, 1:8, 1:1."),
     download_quality: z.enum(["original", "upscaled"]).optional(),
@@ -398,6 +405,14 @@ export const shapes = {
         "The character's whole description AFTER the change, e.g. the old one with 'navy coat' swapped for 'red coat'. Scenes quote it word for word to hold the design, so a stale colour in it fights the new portrait. Without it, the change is added to the end of the old description.",
       ),
   },
+  project: {
+    action: z
+      .enum(["list", "open", "create"])
+      .default("list")
+      .describe("list: every Flow project and which one is open. open: switch to a project by title or id (create_if_missing makes it). create: always make a new project."),
+    name: z.string().min(1).max(80).optional().describe("Project title (or id, for open). Needed for open and create."),
+    create_if_missing: z.boolean().default(true).describe("For open: make the project when no project has that title."),
+  },
   new_project: {
     title: z.string().max(80).optional().describe("Name for the new project, e.g. 'Desk lamp UGC ad'. Default: Flow's own date-and-time name."),
   },
@@ -456,6 +471,7 @@ export interface Core {
   voices(): Promise<unknown>;
   narrate(a: Args<"narrate">): Promise<unknown>;
   new_project(a: Args<"new_project">): Promise<unknown>;
+  project(a: Args<"project">): Promise<unknown>;
   character(a: Args<"character">): Promise<unknown>;
   characters(): Promise<unknown>;
   character_edit(a: Args<"character_edit">): Promise<unknown>;
@@ -497,7 +513,9 @@ const BUSY = "A generation is running in the Flow tab. Wait for it to finish (fl
 
 export class LocalCore implements Core {
   private queue: JobQueue = new JobQueue(async (job) => {
-    const { chain_from, reference_from } = job.params;
+    const { chain_from, reference_from, flow_project } = job.params;
+    // A job names its Flow project, so a queue that spans films still puts each scene in its own project.
+    if (flow_project) await openProject(flow_project, true);
     if (reference_from) {
       const still = this.queue.get(reference_from)?.files.find((f) => /\.(jpe?g|png|webp)$/i.test(f));
       if (!still) throw new Error(`reference_previous: the previous scene (${reference_from}) produced no image.`);
@@ -529,7 +547,7 @@ export class LocalCore implements Core {
     return { flow, pacing: this.queue.pausedReason, output_root: OUTPUT_ROOT, jobs: this.queue.list().map(jobView) };
   }
 
-  async generate({ project, scenes }: Args<"generate">) {
+  async generate({ project, flow_project, scenes }: Args<"generate">) {
     const invalid = scenes.findIndex((s, i) => s.chain_previous && (i === 0 || s.first_frame || s.type === "image"));
     if (invalid >= 0) {
       throw new Error(`Scene ${invalid + 1}: chain_previous needs a preceding video scene in the same call and cannot be combined with first_frame.`);
@@ -586,6 +604,7 @@ export class LocalCore implements Core {
           chain_from: chain_previous ? jobs[i - 1].id : undefined,
           reference_from: reference_previous ? jobs[i - 1].id : undefined,
           output_dir,
+          flow_project,
           file_stem: `scene-${String(offset + i + 1).padStart(2, "0")}`,
         }),
       );
@@ -709,7 +728,7 @@ export class LocalCore implements Core {
     return `${prefix}-${String(Math.max(0, ...onDisk, ...queued) + 1).padStart(2, "0")}`;
   }
 
-  async agent({ project, scenes, aspect_ratio, download_quality, references, scene_references }: Args<"agent">) {
+  async agent({ project, flow_project, scenes, aspect_ratio, download_quality, references, scene_references }: Args<"agent">) {
     const output_dir = projectDir(project);
     if (scene_references && scene_references.length !== scenes.length) {
       throw new Error(`scene_references has ${scene_references.length} entries for ${scenes.length} scenes; give one list per scene (empty for none).`);
@@ -729,6 +748,7 @@ export class LocalCore implements Core {
       aspect_ratio,
       download_quality,
       agent_scenes: scenes,
+      flow_project,
       output_dir,
       file_stem: this.nextStem(output_dir, "scene"),
     });
@@ -802,6 +822,21 @@ export class LocalCore implements Core {
   async trash({ name }: Args<"trash">) {
     if (this.queue.busy) throw new Error(BUSY);
     return trashAsset(name);
+  }
+
+  async project({ action, name, create_if_missing }: Args<"project">) {
+    if (action === "list") return listProjects();
+    if (!name) throw new Error(`flow_project ${action} needs a name.`);
+    // Switching under a queued or running job would send its scenes to the wrong project.
+    if (this.queue.list().some((j) => j.status === "queued" || j.status === "running")) {
+      throw new Error("Jobs are still queued or running in the open project. Wait for them (flow_wait), or pass flow_project to flow_generate, which switches in queue order.");
+    }
+    if (action === "create") {
+      const made = await createProject(name);
+      return { project: { id: made.id, name: made.title, open: true }, created: true };
+    }
+    const opened = await openProject(name, create_if_missing);
+    return { project: opened, created: Boolean(opened.created) };
   }
 
   async new_project({ title }: Args<"new_project">) {

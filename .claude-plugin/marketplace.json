@@ -1,0 +1,12 @@
+{
+  "name": "flow-mcp",
+  "owner": { "name": "Nazar-pikyli" },
+  "metadata": { "description": "flow-mcp: drive Google Flow from Claude Code." },
+  "plugins": [
+    {
+      "name": "flow-mcp",
+      "source": "./",
+      "description": "Drive Google Flow from Claude: images, video clips, characters, projects, narration and editing, with your own Flow credits."
+    }
+  ]
+}

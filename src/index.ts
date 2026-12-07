@@ -261,6 +261,18 @@ server.registerTool(
 );
 
 server.registerTool(
+  "flow_project",
+  {
+    title: "List, open or create Flow projects",
+    description:
+      "Flow projects: list them (and see which is open), open one by title or id, or create one with a title. Use it when the user starts or returns to a film, so its media stays in its own project. Free. Refuses while jobs are queued; flow_generate and flow_agent_images take flow_project too, which switches in queue order. Characters belong to a project.",
+    inputSchema: shapes.project,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  (args) => reply(patient("flow_project", core.project(args))),
+);
+
+server.registerTool(
   "flow_characters",
   {
     title: "List characters",

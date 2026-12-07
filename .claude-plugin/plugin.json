@@ -1,0 +1,16 @@
+{
+  "name": "flow-mcp",
+  "version": "0.2.0",
+  "description": "Drive Google Flow from Claude: images, video clips, characters, projects, narration and editing, with your own Flow credits.",
+  "author": { "name": "Nazar-pikyli" },
+  "homepage": "https://github.com/Nazar-pikyli/flow-mcp",
+  "repository": "https://github.com/Nazar-pikyli/flow-mcp",
+  "license": "ISC",
+  "keywords": ["google-flow", "video", "image", "veo", "mcp"],
+  "mcpServers": {
+    "flow": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/start.mjs"]
+    }
+  }
+}

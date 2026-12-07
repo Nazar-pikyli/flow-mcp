@@ -40,7 +40,7 @@ and connects the tool to itself, so there is no separate "connect" step.
 
 **1.** Open your assistant and paste this:
 
-> *Set up Flow MCP from https://github.com/GTAI-1/flow-mcp for me. Install anything it needs that I don't
+> *Set up Flow MCP from https://github.com/Nazar-pikyli/flow-mcp for me. Install anything it needs that I don't
 > have yet (Node.js 22 or newer, Google Chrome, FFmpeg and whisper.cpp), put it in my home folder, build
 > it, connect it to yourself, then run `npm run login`.*
 
@@ -107,7 +107,7 @@ cd ~
 ```
 
 ```bash
-git clone https://github.com/GTAI-1/flow-mcp.git
+git clone https://github.com/Nazar-pikyli/flow-mcp.git
 ```
 
 ```bash
@@ -213,8 +213,8 @@ Voice, Restyle, Cut, Captions.
 
 ## Updating
 
-Tell your assistant: *"Update Flow MCP: in my flow-mcp folder, run git pull, then npm install, then npm run
-build."* Or run them yourself in the `flow-mcp` folder:
+Run the one-command installer from the README again, or tell your assistant: *"Update Flow MCP: in my flow-mcp
+folder, run git pull, then npm install, then npm run build."* Or run them yourself in the `flow-mcp` folder:
 
 ```bash
 git pull
