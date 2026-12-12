@@ -11,6 +11,9 @@ export interface SceneParams {
   model?: string;
   aspect_ratio?: string;
   flow_project?: string;
+  transparent?: boolean;
+  image_size?: "1k" | "2k";
+  thinking?: "low" | "medium" | "high";
   variants?: number;
   first_frame?: string;
   first_frame_at?: number;

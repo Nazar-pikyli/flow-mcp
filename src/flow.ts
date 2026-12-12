@@ -524,6 +524,9 @@ async function applySettings(page: Page, job: Job): Promise<number> {
   if (model) await pickModel(page, model);
   if (s.aspect_ratio) await pickAspect(page, s.aspect_ratio);
   if (s.type === "video" && s.resolution) await pickRadio(page, new RegExp(`^${s.resolution}`));
+  // Nano Banana 3 adds 1k / 2k radios (2k by default) and every Nano Banana a Thinking level (mapped 2026-12-12).
+  if (s.type === "image" && s.image_size) await pickRadio(page, s.image_size);
+  if (s.type === "image" && s.thinking) await pickRadio(page, s.thinking[0].toUpperCase() + s.thinking.slice(1));
   if (s.type === "video" && s.duration) await pickDuration(page, s.duration);
   await pickRadio(page, `x${s.variants ?? 1}`);
   await pause(page, 600);
@@ -2568,12 +2571,12 @@ export async function listProjects(returnToOpen = true): Promise<{ current?: Flo
   // The list loads more cards as it scrolls, so it is read in passes until nothing new appears.
   const seen = new Map<string, FlowProject>();
   for (let pass = 0; pass < 30; pass++) {
-    const cards = await page.locator("flow-project-card").evaluateAll((els) =>
-      els.map((el) => ({
-        name: (el.querySelector(".project-title-text")?.textContent ?? "").trim(),
-        id: el.querySelector("a[href*='/project/']")?.getAttribute("href")?.match(/[0-9a-f-]{36}/)?.[0] ?? "",
-      })),
-    );
+    // The home page can still be settling (a redirect, a late reload): a read that lands mid-navigation is retried.
+    const cards = await readCards(page).catch(async () => {
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
+      await page.waitForTimeout(1500);
+      return readCards(page);
+    });
     const before = seen.size;
     for (const c of cards) if (c.id && !seen.has(c.id)) seen.set(c.id, { ...c, open: c.id === openId || undefined });
     if (seen.size === before && pass > 0) break;
@@ -2582,6 +2585,15 @@ export async function listProjects(returnToOpen = true): Promise<{ current?: Flo
   }
   if (openId && returnToOpen) await openProjectPage(page, openId);
   return { current, projects: [...seen.values()] };
+}
+
+function readCards(page: Page): Promise<{ name: string; id: string }[]> {
+  return page.locator("flow-project-card").evaluateAll((els) =>
+      els.map((el) => ({
+        name: (el.querySelector(".project-title-text")?.textContent ?? "").trim(),
+        id: el.querySelector("a[href*='/project/']")?.getAttribute("href")?.match(/[0-9a-f-]{36}/)?.[0] ?? "",
+      })),
+  );
 }
 
 // Opens a project by its title (case and spacing ignored) or uuid; with `create`, a title no project has yet becomes a
@@ -2595,6 +2607,12 @@ export async function openProject(nameOrId: string, create = false): Promise<Flo
     await closeWhatsNew(page).catch(() => false);
     return { id: openId, name: (await projectTitle(page)) ?? wanted, open: true };
   }
+  // An id needs no list: the address is enough, and Flow shows its own error page for an id that does not exist.
+  if (byId) {
+    await openProjectPage(page, wanted);
+    if (currentProjectId(page) !== wanted) throw new Error(`Flow did not open project ${wanted}.`);
+    return { id: wanted, name: (await projectTitle(page)) ?? wanted, open: true };
+  }
   const { projects } = await listProjects(false);
   const hits = projects.filter((p) => (byId ? p.id === wanted : sameName(p.name, wanted)));
   if (hits.length > 1) throw new Error(`${hits.length} Flow projects are called "${wanted}". Open one by its id: ${hits.map((p) => p.id).join(", ")}`);
@@ -2605,4 +2623,18 @@ export async function openProject(nameOrId: string, create = false): Promise<Flo
   }
   await openProjectPage(page, hits[0].id);
   return { ...hits[0], open: true };
+}
+
+// True when the file is a PNG whose colour type carries an alpha channel (4 grey+alpha, 6 RGBA). Nano Banana 3's
+// transparent cut-outs come down as RGBA PNGs; a JPEG or an RGB PNG means the background was drawn solid.
+export function hasAlpha(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const head = Buffer.alloc(26);
+  const fd = openSync(file, "r");
+  try {
+    readSync(fd, head, 0, 26, 0);
+  } finally {
+    closeSync(fd);
+  }
+  return head[0] === 0x89 && head.subarray(1, 4).toString("latin1") === "PNG" && (head[25] === 6 || head[25] === 4);
 }

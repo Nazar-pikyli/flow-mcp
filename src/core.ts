@@ -8,7 +8,7 @@ import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithK
 import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
 import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
 import { presenter } from "./presenter.js";
-import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, createCharacter, createProject, listProjects, openProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration } from "./flow.js";
+import { CLASSIC_ASPECTS, IMAGE_ASPECTS, hasAlpha, characterLook, createCharacter, createProject, listProjects, openProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration } from "./flow.js";
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
 import { TECHNIQUES, techniqueById } from "./techniques.js";
@@ -18,6 +18,10 @@ const words = (s: string) => s.split(/[^a-z0-9]+/i).filter((w) => w.length > 3).
 
 export const projectDir = (project: string) => resolve(OUTPUT_ROOT, project.replace(/[^\w.-]+/g, "_"));
 
+// Nano Banana 3 draws a real alpha channel when asked in words (mapped 2026-12-12: Flow has no switch for it; "isolated
+// on a transparent background" gave a 1024x1024 RGBA PNG, 70 % fully transparent, and the 2K upscale stays RGBA).
+const CUTOUT = " Isolated subject on a fully transparent background (alpha channel, PNG cut-out): no backdrop, no floor, no cast shadow, clean edges.";
+
 const sceneSchema = z.object({
   prompt: z.string().min(1).describe("Full English prompt for one clip: action, shot and camera move, location, style, light, sound."),
   type: z.enum(["video", "image"]).default("video"),
@@ -26,6 +30,12 @@ const sceneSchema = z.object({
     .optional()
     .describe("Model label as shown in Flow, e.g. 'Omni 1.2 Flash' (Flow's default video model since 2026-11-21), 'Veo 3.1 - Lite', 'Nano Banana Pro'. Images default to the newest Nano Banana (Nano Banana 3 since 2026-12-08); video omitted keeps Flow's current model."),
   aspect_ratio: z.enum(IMAGE_ASPECTS).optional().describe("Images: 21:9, 16:9, 4:3, 3:2, 5:4, 4:1, 8:1, 9:16, 3:4, 2:3, 4:5, 1:4, 1:8 or 1:1 (all but 16:9, 9:16, 4:3, 3:4 and 1:1 need Nano Banana 3, the default, or 2.1). Video: 16:9 or 9:16 only."),
+  transparent: z
+    .boolean()
+    .optional()
+    .describe("Images only: a cut-out on a see-through background, saved as a PNG with an alpha channel (logos, stickers, product shots, game sprites). Nano Banana 3, the default, draws it; the prompt is told so and the file is checked. Free."),
+  image_size: z.enum(["1k", "2k"]).optional().describe("Images on Nano Banana 3: draw at 1k or 2k (Flow's default 2k). Both 0 credits; 1k is quicker."),
+  thinking: z.enum(["low", "medium", "high"]).optional().describe("Images: Nano Banana's thinking level. High is slower and more careful. Default: whatever Flow has set."),
   duration: z.number().int().min(3).max(15).optional().describe("Video length in seconds. Omni 1.2 Flash: any whole second from 3 to 15. Leave it out for Veo 3.1 - Lite."),
   resolution: z.enum(["360p", "720p"]).optional().describe("Video resolution. Omni models only."),
   max_credits: z.number().int().min(0).default(25).describe("Safety cap: the scene is skipped (nothing spent) if Flow quotes more credits than this."),
@@ -539,7 +549,14 @@ export class LocalCore implements Core {
     if (job.params.agent_scenes) return runAgentBatch(job);
     if (job.params.edit_asset) return runEdit(job);
     if (job.params.extend_asset) return runExtend(job);
-    return runGeneration(job);
+    const files = await runGeneration(job);
+    if (job.params.transparent) {
+      const solid = files.filter((f) => !hasAlpha(f));
+      if (solid.length) {
+        job.note = [job.note, `asked for a transparent background, but ${solid.length} of ${files.length} file(s) came back without one (${solid.map((f) => f.split(/[\\/]/).pop()).join(", ")}): try again or say "transparent background" more plainly in the prompt`].filter(Boolean).join(" · ");
+      }
+    }
+    return files;
   });
 
   async status({ detailed }: Args<"status">) {
@@ -552,6 +569,8 @@ export class LocalCore implements Core {
     if (invalid >= 0) {
       throw new Error(`Scene ${invalid + 1}: chain_previous needs a preceding video scene in the same call and cannot be combined with first_frame.`);
     }
+    const clearVideo = scenes.findIndex((s) => (s.transparent || s.image_size) && s.type !== "image");
+    if (clearVideo >= 0) throw new Error(`Scene ${clearVideo + 1}: transparent and image_size are for images only (type: "image").`);
     const noPrev = scenes.findIndex((s, i) => s.reference_previous && i === 0);
     if (noPrev >= 0) throw new Error("Scene 1 has no previous scene to reference.");
     const wideVideo = scenes.findIndex((s) => s.type !== "image" && s.aspect_ratio && s.aspect_ratio !== "16:9" && s.aspect_ratio !== "9:16");
@@ -600,7 +619,7 @@ export class LocalCore implements Core {
       jobs.push(
         this.queue.add({
           ...scene,
-          prompt: `${textFirst}${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${lock}${inherit}${textLast}`,
+          prompt: `${textFirst}${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${lock}${inherit}${scene.transparent ? CUTOUT : ""}${textLast}`,
           chain_from: chain_previous ? jobs[i - 1].id : undefined,
           reference_from: reference_previous ? jobs[i - 1].id : undefined,
           output_dir,

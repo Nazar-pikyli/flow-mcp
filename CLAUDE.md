@@ -825,3 +825,13 @@ The preview tool could not read the project while it lived in ~/Desktop; check t
   agent set to 2.1, a 4:5 batch -> agent switched to 3, images 1817x2272 (2.1 gave 928x1152), 3 of 3 in order.
   The user's Flow tab disappeared during testing on 2026-12-07 AND 2026-12-08 (no MCP code closes tabs); both times
   it was reopened on Flow's home page with PUT <cdp>/json/new.
+- TRANSPARENT IMAGES (mapped live 2026-12-12, 0 credits, in a separate tab on "flow-mcp test"). Flow has NO switch for
+  it: not in the settings popover (Nano Banana 3 shows Image|Video, Aspect ratio menu, model, 1k|2k, Thinking level,
+  x1-x4), not in the model or aspect menus, not in the changelog. Nano Banana 3 draws a real alpha channel when the
+  PROMPT asks: "A red apple, isolated on a transparent background" -> tile on the dark grid with no backdrop, download
+  "1K Original size (1K)" = 1024x1024 RGBA PNG, 70 % of pixels alpha 0, corners alpha 2; "2K Upscaled" = 2048x2048,
+  still RGBA. Scene param `transparent: true` appends CUTOUT to the prompt and, after download, hasAlpha() reads the PNG
+  colour type (byte 25: 6 RGBA / 4 grey+alpha) and notes any file that came back solid. Also wired: `image_size`
+  (1k|2k radios) and `thinking` (Low|Medium|High). Verified through the MCP: sticker cactus -> scene-12.png, type 6.
+  flow_project open by uuid now goes straight to the address (listing the home page first raced a navigation:
+  "Execution context was destroyed"), and the card read is retried once.
